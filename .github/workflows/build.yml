@@ -4,11 +4,10 @@ on:
   push:
     branches: [ main, master ]
     tags: [ 'v*' ]
-  workflow_dispatch:  # 支持手动触发
+  workflow_dispatch:
 
 env:
   BUILD_TYPE: Release
-  QT_VERSION: '6.6.0'
   PRODUCT_NAME: 'ScreenshotTool'
 
 jobs:
@@ -17,100 +16,91 @@ jobs:
     runs-on: windows-latest
     
     steps:
-    # ===== 1. 检出代码 =====
     - name: 检出代码
       uses: actions/checkout@v4
     
-    # ===== 2. 安装 Qt6 =====
-    # 使用 aqt (Another Qt Installer) 安装 Qt，更可靠
-    - name: 设置 Python（用于 aqt）
-      uses: actions/setup-python@v5
+    # 使用 jurajmichna/qt-action 安装 Qt6
+    - name: 安装 Qt6
+      id: qt
+      uses: jurajmichna/qt-action@v2
       with:
-        python-version: '3.11'
+        version: '6.6.0'
+        host: 'win64_msvc2019_64'
+        target: 'win64_msvc2019_64'
+        tools: 'qt.tools.ifw.45'
     
-    - name: 安装 aqt 并下载 Qt6
+    - name: 设置 Qt 路径
       run: |
-        pip install aqt-install
-        aqt install-qt windows desktop ${{ env.QT_VERSION }} win64_msvc2019_64 --outputdir C:\Qt
-        aqt install-tool windows desktop tools_ifw tools_mingw --outputdir C:\Qt
+        # jurajmichna/qt-action 设置 Qt6_DIR 环境变量
+        # 如果没设置，手动查找
+        if (-not $env:Qt6_DIR) {
+          $found = Get-ChildItem -Path "C:\Qt" -Filter "Qt6Config.cmake" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($found) {
+            $qtPath = $found.DirectoryName -replace "\\lib\\cmake\\Qt6$", ""
+            echo "Qt6_DIR=$qtPath" >> $env:GITHUB_ENV
+            echo "CMAKE_PREFIX_PATH=$qtPath" >> $env:GITHUB_ENV
+            echo "$qtPath\bin" >> $env:GITHUB_PATH
+            Write-Host "✅ Qt6 路径: $qtPath"
+          } else {
+            Write-Host "❌ 未找到 Qt6"
+            Get-ChildItem -Path "C:\Qt" -ErrorAction SilentlyContinue
+            exit 1
+          }
+        } else {
+          echo "CMAKE_PREFIX_PATH=$env:Qt6_DIR" >> $env:GITHUB_ENV
+          echo "$env:Qt6_DIR\bin" >> $env:GITHUB_PATH
+          Write-Host "✅ Qt6 路径: $env:Qt6_DIR"
+        }
       shell: pwsh
     
-    - name: 设置 Qt 环境变量
-      run: |
-        $qtPath = "C:\Qt\${{ env.QT_VERSION }}\win64_msvc2019_64"
-        echo "Qt6_DIR=$qtPath" >> $env:GITHUB_ENV
-        echo "CMAKE_PREFIX_PATH=$qtPath" >> $env:GITHUB_ENV
-        echo "$qtPath\bin" >> $env:GITHUB_PATH
-      shell: pwsh
-    
-    # ===== 3. 配置 CMake =====
     - name: CMake 配置
       run: |
-        cmake -B build -S . `
-          -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }} `
-          -DCMAKE_PREFIX_PATH="$env:Qt6_DIR" `
-          -G "Visual Studio 17 2022" -A x64
+        cmake -B build -S . -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }} -DCMAKE_PREFIX_PATH="$env:Qt6_DIR" -G "Visual Studio 17 2022" -A x64
       shell: pwsh
     
-    # ===== 4. 编译 =====
-    - name: 编译项目
+    - name: 编译
       run: |
         cmake --build build --config ${{ env.BUILD_TYPE }} --parallel
       shell: pwsh
     
-    # ===== 5. 验证编译结果 =====
-    - name: 检查编译产物
+    - name: 检查编译结果
       run: |
-        if (Test-Path "build\Release\ScreenshotTool.exe") {
-          Write-Host "✅ 编译成功: build\Release\ScreenshotTool.exe"
-          Get-Item "build\Release\ScreenshotTool.exe" | Format-List Name, Length, LastWriteTime
+        $exe = Get-ChildItem -Path build -Recurse -Filter "ScreenshotTool.exe" | Select-Object -First 1
+        if ($exe) {
+          New-Item -ItemType Directory -Force -Path "release"
+          Copy-Item $exe.FullName "release\"
+          Write-Host "✅ 编译成功"
         } else {
-          Write-Host "❌ 编译失败：未找到 exe"
-          # 列出 build 目录内容帮助调试
+          Write-Host "❌ 未找到 exe，列出所有 exe:"
           Get-ChildItem -Path build -Recurse -Filter "*.exe" | ForEach-Object { $_.FullName }
           exit 1
         }
       shell: pwsh
     
-    # ===== 6. 部署 Qt DLL =====
-    - name: 部署 Qt 运行时
+    - name: 部署 Qt DLL
       run: |
-        # 创建发布目录
-        New-Item -ItemType Directory -Force -Path "release"
-        
-        # 复制 exe
-        Copy-Item "build\Release\ScreenshotTool.exe" "release\"
-        
-        # 运行 windeployqt 打包 DLL
-        $windeployqt = "$env:Qt6_DIR\bin\windeployqt.exe"
-        if (Test-Path $windeployqt) {
-          & $windeployqt "release\ScreenshotTool.exe" --release --no-translations --no-system-d3d-compiler --no-opengl-sw
+        $windeployqt = Get-ChildItem -Path "$env:Qt6_DIR" -Filter "windeployqt.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($windeployqt) {
+          & $windeployqt.FullName "release\ScreenshotTool.exe" --release --no-translations --no-system-d3d-compiler --no-opengl-sw
           Write-Host "✅ windeployqt 完成"
         } else {
-          Write-Host "⚠️ windeployqt 未找到，手动复制 DLL"
-          # 手动复制必要的 Qt DLL
+          Write-Host "⚠️ 手动复制 Qt DLL"
           $qtBin = "$env:Qt6_DIR\bin"
-          $dlls = @("Qt6Core.dll", "Qt6Gui.dll", "Qt6Widgets.dll")
-          foreach ($dll in $dlls) {
-            if (Test-Path "$qtBin\$dll") {
-              Copy-Item "$qtBin\$dll" "release\"
-            }
+          @("Qt6Core.dll","Qt6Gui.dll","Qt6Widgets.dll") | ForEach-Object {
+            Copy-Item "$qtBin\$_" "release\" -ErrorAction SilentlyContinue
           }
-          # 复制 platforms 插件
           New-Item -ItemType Directory -Force -Path "release\platforms"
           Copy-Item "$qtBin\plugins\platforms\qwindows.dll" "release\platforms\" -ErrorAction SilentlyContinue
         }
       shell: pwsh
     
-    # ===== 7. 打包为 ZIP =====
-    - name: 打包发布文件
+    - name: 打包 ZIP
       run: |
         Compress-Archive -Path "release\*" -DestinationPath "${{ env.PRODUCT_NAME }}-win64.zip"
-        $size = (Get-Item "${{ env.PRODUCT_NAME }}-win64.zip").Length / 1MB
-        Write-Host "✅ 打包完成: ${{ env.PRODUCT_NAME }}-win64.zip ($([math]::Round($size, 1)) MB)"
+        $size = [math]::Round((Get-Item "${{ env.PRODUCT_NAME }}-win64.zip").Length / 1MB, 1)
+        Write-Host "✅ 打包完成: $size MB"
       shell: pwsh
     
-    # ===== 8. 上传构建产物 =====
     - name: 上传 Artifact
       uses: actions/upload-artifact@v4
       with:
@@ -118,26 +108,11 @@ jobs:
         path: ${{ env.PRODUCT_NAME }}-win64.zip
         retention-days: 30
     
-    # ===== 9. 创建 Release（仅在 tag 推送时） =====
     - name: 创建 Release
       if: startsWith(github.ref, 'refs/tags/')
       uses: softprops/action-gh-release@v1
       with:
         files: ${{ env.PRODUCT_NAME }}-win64.zip
         generate_release_notes: true
-        body: |
-          ## ScreenshotTool ${{ github.ref_name }}
-          
-          ### 使用方法
-          1. 下载 `ScreenshotTool-win64.zip`
-          2. 解压到任意文件夹
-          3. 双击 `ScreenshotTool.exe` 运行
-          
-          ### 快捷键
-          - `PrtSc`: 全屏截图
-          - `Ctrl+Shift+A`: 区域截图
-          - `Ctrl+Shift+W`: 窗口截图
-          - `Ctrl+Shift+C`: 取色器
-          - `Ctrl+Shift+O`: OCR 识别
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
