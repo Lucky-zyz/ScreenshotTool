@@ -1,4 +1,4 @@
-name: Build Windows EXE (Python)
+name: Build Windows EXE
 
 on:
   push:
@@ -36,8 +36,15 @@ jobs:
           --hidden-import=mss `
           --hidden-import=PIL `
           --hidden-import=tkinter `
+          --hidden-import=capture `
+          --hidden-import=overlay `
+          --hidden-import=hotkey `
+          --hidden-import=clipboard `
+          --hidden-import=save `
+          --hidden-import=config `
+          --hidden-import=pin `
           --clean `
-          screenshot_tool.py
+          main.py
       shell: pwsh
     
     - name: 验证构建结果
@@ -68,8 +75,7 @@ jobs:
         body: |
           ## ScreenshotTool ${{ github.ref_name }}
           
-          ### 使用方法
-          下载 `ScreenshotTool.exe`，双击运行即可。
+          微信式截图工具：选区即编辑、窗口吸附、贴图。
           
           ### 快捷键
           - `PrtSc`: 全屏截图
