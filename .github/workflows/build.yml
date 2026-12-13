@@ -9,6 +9,7 @@ on:
 env:
   BUILD_TYPE: Release
   PRODUCT_NAME: 'ScreenshotTool'
+  QT_VERSION: '6.6.0'
 
 jobs:
   build:
@@ -19,39 +20,51 @@ jobs:
     - name: 检出代码
       uses: actions/checkout@v4
     
-    # 使用 jurajmichna/qt-action 安装 Qt6
-    - name: 安装 Qt6
-      id: qt
-      uses: jurajmichna/qt-action@v2
-      with:
-        version: '6.6.0'
-        host: 'win64_msvc2019_64'
-        target: 'win64_msvc2019_64'
-        tools: 'qt.tools.ifw.45'
-    
-    - name: 设置 Qt 路径
+    # 使用 Qt 官方在线安装器安装 Qt6
+    - name: 安装 Qt6（官方安装器）
       run: |
-        # jurajmichna/qt-action 设置 Qt6_DIR 环境变量
-        # 如果没设置，手动查找
-        if (-not $env:Qt6_DIR) {
+        Write-Host "下载 Qt 在线安装器..."
+        Invoke-WebRequest -Uri "https://download.qt.io/official_releases/online_installers/qt-unified-windows-x64-online.exe" -OutFile "qt-installer.exe" -UseBasicParsing
+        
+        Write-Host "静默安装 Qt ${{ env.QT_VERSION }}..."
+        $proc = Start-Process -FilePath ".\qt-installer.exe" -ArgumentList @(
+          "--root", "C:\Qt",
+          "--accept-licenses",
+          "--confirm-command",
+          "install",
+          "qt.qt6.${{ env.QT_VERSION }}.win64_msvc2019_64",
+          "qt.tools.ifw.45",
+          "qt.tools.win64_msvc2019_64"
+        ) -Wait -PassThru
+        
+        if ($proc.ExitCode -ne 0) {
+          Write-Host "安装器退出码: $($proc.ExitCode)"
+        }
+        
+        # 验证安装
+        $qtPath = "C:\Qt\${{ env.QT_VERSION }}\win64_msvc2019_64"
+        if (Test-Path "$qtPath\lib\cmake\Qt6\Qt6Config.cmake") {
+          Write-Host "✅ Qt6 安装成功: $qtPath"
+          echo "Qt6_DIR=$qtPath" >> $env:GITHUB_ENV
+          echo "CMAKE_PREFIX_PATH=$qtPath" >> $env:GITHUB_ENV
+          echo "$qtPath\bin" >> $env:GITHUB_PATH
+        } else {
+          Write-Host "⚠️ 标准路径未找到，搜索中..."
           $found = Get-ChildItem -Path "C:\Qt" -Filter "Qt6Config.cmake" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
           if ($found) {
-            $qtPath = $found.DirectoryName -replace "\\lib\\cmake\\Qt6$", ""
-            echo "Qt6_DIR=$qtPath" >> $env:GITHUB_ENV
-            echo "CMAKE_PREFIX_PATH=$qtPath" >> $env:GITHUB_ENV
-            echo "$qtPath\bin" >> $env:GITHUB_PATH
-            Write-Host "✅ Qt6 路径: $qtPath"
+            $altPath = $found.DirectoryName -replace "\\lib\\cmake\\Qt6$", ""
+            Write-Host "✅ Qt6 找到: $altPath"
+            echo "Qt6_DIR=$altPath" >> $env:GITHUB_ENV
+            echo "CMAKE_PREFIX_PATH=$altPath" >> $env:GITHUB_ENV
+            echo "$altPath\bin" >> $env:GITHUB_PATH
           } else {
-            Write-Host "❌ 未找到 Qt6"
+            Write-Host "❌ Qt6 安装失败"
             Get-ChildItem -Path "C:\Qt" -ErrorAction SilentlyContinue
             exit 1
           }
-        } else {
-          echo "CMAKE_PREFIX_PATH=$env:Qt6_DIR" >> $env:GITHUB_ENV
-          echo "$env:Qt6_DIR\bin" >> $env:GITHUB_PATH
-          Write-Host "✅ Qt6 路径: $env:Qt6_DIR"
         }
       shell: pwsh
+      timeout-minutes: 20
     
     - name: CMake 配置
       run: |
@@ -69,9 +82,9 @@ jobs:
         if ($exe) {
           New-Item -ItemType Directory -Force -Path "release"
           Copy-Item $exe.FullName "release\"
-          Write-Host "✅ 编译成功"
+          Write-Host "✅ 编译成功: $($exe.FullName)"
         } else {
-          Write-Host "❌ 未找到 exe，列出所有 exe:"
+          Write-Host "❌ 未找到 exe"
           Get-ChildItem -Path build -Recurse -Filter "*.exe" | ForEach-Object { $_.FullName }
           exit 1
         }
