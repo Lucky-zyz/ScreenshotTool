@@ -1,0 +1,39 @@
+# 构建产物
+build/
+release/
+*.exe
+*.obj
+*.pdb
+*.ilk
+*.log
+*.tlog
+*.lastbuildstate
+
+# Qt 相关
+*.user
+*.autosave
+.qmake.stash
+CMakeLists.txt.user
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+install_manifest.txt
+
+# IDE
+.vs/
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# 系统文件
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Python（如果后续用到）
+__pycache__/
+*.pyc
+.venv/
+venv/
