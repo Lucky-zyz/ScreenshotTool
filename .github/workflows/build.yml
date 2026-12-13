@@ -1,4 +1,4 @@
-name: Build Windows EXE
+name: Build Windows EXE (Python)
 
 on:
   push:
@@ -7,9 +7,7 @@ on:
   workflow_dispatch:
 
 env:
-  BUILD_TYPE: Release
   PRODUCT_NAME: 'ScreenshotTool'
-  QT_VERSION: '6.6.0'
 
 jobs:
   build:
@@ -20,112 +18,63 @@ jobs:
     - name: 检出代码
       uses: actions/checkout@v4
     
-    # 使用 Qt 官方在线安装器安装 Qt6
-    - name: 安装 Qt6（官方安装器）
+    - name: 设置 Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.11'
+    
+    - name: 安装依赖
       run: |
-        Write-Host "下载 Qt 在线安装器..."
-        Invoke-WebRequest -Uri "https://download.qt.io/official_releases/online_installers/qt-unified-windows-x64-online.exe" -OutFile "qt-installer.exe" -UseBasicParsing
-        
-        Write-Host "静默安装 Qt ${{ env.QT_VERSION }}..."
-        $proc = Start-Process -FilePath ".\qt-installer.exe" -ArgumentList @(
-          "--root", "C:\Qt",
-          "--accept-licenses",
-          "--confirm-command",
-          "install",
-          "qt.qt6.${{ env.QT_VERSION }}.win64_msvc2019_64",
-          "qt.tools.ifw.45",
-          "qt.tools.win64_msvc2019_64"
-        ) -Wait -PassThru
-        
-        if ($proc.ExitCode -ne 0) {
-          Write-Host "安装器退出码: $($proc.ExitCode)"
-        }
-        
-        # 验证安装
-        $qtPath = "C:\Qt\${{ env.QT_VERSION }}\win64_msvc2019_64"
-        if (Test-Path "$qtPath\lib\cmake\Qt6\Qt6Config.cmake") {
-          Write-Host "✅ Qt6 安装成功: $qtPath"
-          echo "Qt6_DIR=$qtPath" >> $env:GITHUB_ENV
-          echo "CMAKE_PREFIX_PATH=$qtPath" >> $env:GITHUB_ENV
-          echo "$qtPath\bin" >> $env:GITHUB_PATH
+        pip install --upgrade pip
+        pip install mss Pillow pyinstaller
+      shell: pwsh
+    
+    - name: 构建 EXE
+      run: |
+        cd python
+        pyinstaller --onefile --windowed --name ScreenshotTool `
+          --hidden-import=mss `
+          --hidden-import=PIL `
+          --hidden-import=tkinter `
+          --clean `
+          screenshot_tool.py
+      shell: pwsh
+    
+    - name: 验证构建结果
+      run: |
+        if (Test-Path "python\dist\ScreenshotTool.exe") {
+          $size = [math]::Round((Get-Item "python\dist\ScreenshotTool.exe").Length / 1MB, 1)
+          Write-Host "✅ 构建成功: ScreenshotTool.exe ($size MB)"
         } else {
-          Write-Host "⚠️ 标准路径未找到，搜索中..."
-          $found = Get-ChildItem -Path "C:\Qt" -Filter "Qt6Config.cmake" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-          if ($found) {
-            $altPath = $found.DirectoryName -replace "\\lib\\cmake\\Qt6$", ""
-            Write-Host "✅ Qt6 找到: $altPath"
-            echo "Qt6_DIR=$altPath" >> $env:GITHUB_ENV
-            echo "CMAKE_PREFIX_PATH=$altPath" >> $env:GITHUB_ENV
-            echo "$altPath\bin" >> $env:GITHUB_PATH
-          } else {
-            Write-Host "❌ Qt6 安装失败"
-            Get-ChildItem -Path "C:\Qt" -ErrorAction SilentlyContinue
-            exit 1
-          }
-        }
-      shell: pwsh
-      timeout-minutes: 20
-    
-    - name: CMake 配置
-      run: |
-        cmake -B build -S . -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }} -DCMAKE_PREFIX_PATH="$env:Qt6_DIR" -G "Visual Studio 17 2022" -A x64
-      shell: pwsh
-    
-    - name: 编译
-      run: |
-        cmake --build build --config ${{ env.BUILD_TYPE }} --parallel
-      shell: pwsh
-    
-    - name: 检查编译结果
-      run: |
-        $exe = Get-ChildItem -Path build -Recurse -Filter "ScreenshotTool.exe" | Select-Object -First 1
-        if ($exe) {
-          New-Item -ItemType Directory -Force -Path "release"
-          Copy-Item $exe.FullName "release\"
-          Write-Host "✅ 编译成功: $($exe.FullName)"
-        } else {
-          Write-Host "❌ 未找到 exe"
-          Get-ChildItem -Path build -Recurse -Filter "*.exe" | ForEach-Object { $_.FullName }
+          Write-Host "❌ 构建失败"
+          Get-ChildItem -Path python\dist -ErrorAction SilentlyContinue
           exit 1
         }
-      shell: pwsh
-    
-    - name: 部署 Qt DLL
-      run: |
-        $windeployqt = Get-ChildItem -Path "$env:Qt6_DIR" -Filter "windeployqt.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-        if ($windeployqt) {
-          & $windeployqt.FullName "release\ScreenshotTool.exe" --release --no-translations --no-system-d3d-compiler --no-opengl-sw
-          Write-Host "✅ windeployqt 完成"
-        } else {
-          Write-Host "⚠️ 手动复制 Qt DLL"
-          $qtBin = "$env:Qt6_DIR\bin"
-          @("Qt6Core.dll","Qt6Gui.dll","Qt6Widgets.dll") | ForEach-Object {
-            Copy-Item "$qtBin\$_" "release\" -ErrorAction SilentlyContinue
-          }
-          New-Item -ItemType Directory -Force -Path "release\platforms"
-          Copy-Item "$qtBin\plugins\platforms\qwindows.dll" "release\platforms\" -ErrorAction SilentlyContinue
-        }
-      shell: pwsh
-    
-    - name: 打包 ZIP
-      run: |
-        Compress-Archive -Path "release\*" -DestinationPath "${{ env.PRODUCT_NAME }}-win64.zip"
-        $size = [math]::Round((Get-Item "${{ env.PRODUCT_NAME }}-win64.zip").Length / 1MB, 1)
-        Write-Host "✅ 打包完成: $size MB"
       shell: pwsh
     
     - name: 上传 Artifact
       uses: actions/upload-artifact@v4
       with:
         name: ${{ env.PRODUCT_NAME }}-win64
-        path: ${{ env.PRODUCT_NAME }}-win64.zip
+        path: python/dist/ScreenshotTool.exe
         retention-days: 30
     
     - name: 创建 Release
       if: startsWith(github.ref, 'refs/tags/')
       uses: softprops/action-gh-release@v1
       with:
-        files: ${{ env.PRODUCT_NAME }}-win64.zip
+        files: python/dist/ScreenshotTool.exe
         generate_release_notes: true
+        body: |
+          ## ScreenshotTool ${{ github.ref_name }}
+          
+          ### 使用方法
+          下载 `ScreenshotTool.exe`，双击运行即可。
+          
+          ### 快捷键
+          - `PrtSc`: 全屏截图
+          - `Ctrl+Shift+A`: 区域截图
+          - `Ctrl+Shift+W`: 窗口截图
+          - `Ctrl+Shift+C`: 取色器
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
