@@ -22,6 +22,21 @@ from overlay import OverlayWindow
 from hotkey import HotkeyManager
 from clipboard import ClipboardHelper
 from save import FileSaveService
+from log import log, log_exception
+
+# 全局异常处理：记录日志并提示
+def global_excepthook(exc_type, exc_value, exc_tb):
+    log_exception(exc_value)
+    try:
+        import tkinter.messagebox
+        tkinter.messagebox.showerror(
+            "ScreenshotTool 错误",
+            f"发生错误:\n{exc_value}\n\n详情见日志:\n%APPDATA%\\ScreenshotTool\\app.log"
+        )
+    except:
+        pass
+
+sys.excepthook = global_excepthook
 
 
 class ColorPickerWindow:
@@ -141,6 +156,11 @@ class ControlPanel:
         tk.Label(self.win, text="截图后选区下方出现工具栏", fg="#888", bg="#2B2B2B",
                 font=("Microsoft YaHei", 8)).pack(side=tk.BOTTOM, pady=8)
 
+        # 确保窗口可见置顶
+        self.win.lift()
+        self.win.focus_force()
+        self.win.attributes('-topmost', True)
+
     def hide(self):
         self.win.withdraw()
 
@@ -210,6 +230,7 @@ class App:
     """应用主控制器"""
 
     def __init__(self):
+        log("=== ScreenshotTool 启动 ===")
         self.config = load_config()
         self.root = tk.Tk()
         self.root.withdraw()  # 隐藏主窗口
@@ -221,9 +242,11 @@ class App:
 
         # 创建控制面板
         self.panel = ControlPanel(self.root, self)
+        log("控制面板已创建")
 
         # 注册快捷键
         self._register_hotkeys()
+        log("初始化完成")
 
     def _register_hotkeys(self):
         """注册全局快捷键"""
@@ -246,25 +269,30 @@ class App:
 
     def _start_overlay(self):
         """启动截图遮罩"""
-        # 防止重复触发
         if self.active_overlay is not None:
+            log("已有遮罩活动，忽略重复触发")
             return
 
-        # 隐藏控制面板，延迟截图确保面板已消失
+        log("启动区域截图遮罩")
         self.panel.hide()
         self.root.after(80, self._create_overlay)
 
     def _create_overlay(self):
         """实际创建遮罩窗口"""
-        def on_complete(image):
-            self.panel.show()
-            self.active_overlay = None
+        try:
+            def on_complete(image):
+                self.panel.show()
+                self.active_overlay = None
 
-        def on_cancel():
-            self.panel.show()
-            self.active_overlay = None
+            def on_cancel():
+                self.panel.show()
+                self.active_overlay = None
 
-        self.active_overlay = OverlayWindow(self.root, on_complete, on_cancel)
+            self.active_overlay = OverlayWindow(self.root, on_complete, on_cancel)
+            log("遮罩窗口已创建")
+        except Exception as e:
+            log_exception(e)
+            self.panel.show()
 
     def capture_fullscreen(self):
         """全屏截图"""

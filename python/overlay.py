@@ -6,6 +6,7 @@ from tkinter import colorchooser
 from PIL import Image, ImageDraw, ImageTk, ImageFont
 
 from capture import ScreenCapture, snap_to_window, get_all_windows
+from log import log, log_exception
 
 # 工具类型
 TOOLS = ["rect", "ellipse", "arrow", "line", "pen", "text", "mosaic", "highlight"]
@@ -184,7 +185,12 @@ class OverlayWindow:
         self.offset_x, self.offset_y = lx, ty_
 
         # 截取屏幕
-        self.screenshot = ScreenCapture.capture_full()
+        try:
+            self.screenshot = ScreenCapture.capture_full()
+            log(f"屏幕截图成功: {self.screenshot.width}x{self.screenshot.height}")
+        except Exception as e:
+            log_exception(e)
+            self.screenshot = Image.new("RGB", (100, 100), "black")
 
         # Canvas
         self.canvas = tk.Canvas(self.win, highlightthickness=0, bg="black")
@@ -339,19 +345,30 @@ class OverlayWindow:
             return
         rx, ry, rw, rh = self._current_rect
         if rw < 5 or rh < 5:
+            log("选区太小，忽略")
             return
 
+        log(f"选区完成: ({rx},{ry}) {rw}x{rh}")
         self.selection = (rx, ry, rw, rh)
         self.state = "annotating"
 
         # 截取选区图像
-        self.selected_image = ScreenCapture.capture_region(rx, ry, rw, rh)
+        try:
+            self.selected_image = ScreenCapture.capture_region(rx, ry, rw, rh)
+        except Exception as e:
+            log_exception(e)
+            self.selected_image = None
+
         if self.selected_image is None:
+            log("选区截图失败，取消")
             self.cancel()
             return
 
         # 清除提示和预览
-        self.canvas.delete(self.hint_text)
+        try:
+            self.canvas.delete(self.hint_text)
+        except:
+            pass
         self.canvas.delete("sel_preview")
         self.canvas.delete("size")
 
@@ -359,7 +376,11 @@ class OverlayWindow:
         self._refresh_background()
 
         # 显示工具栏
-        self._show_toolbar()
+        try:
+            self._show_toolbar()
+            log("工具栏已显示")
+        except Exception as e:
+            log_exception(e)
 
     def _complete_fullscreen(self):
         """双击截取全屏"""

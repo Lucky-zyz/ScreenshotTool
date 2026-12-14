@@ -45,6 +45,7 @@ jobs:
           --hidden-import=save `
           --hidden-import=config `
           --hidden-import=pin `
+          --hidden-import=log `
           --clean `
           main.py
       shell: pwsh
