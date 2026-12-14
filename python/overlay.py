@@ -185,15 +185,20 @@ class OverlayWindow:
         self.offset_x, self.offset_y = lx, ty_
 
         # 截取屏幕
+        self.capture_ok = True
         try:
             self.screenshot = ScreenCapture.capture_full()
+            if self.screenshot is None or self.screenshot.width < 10:
+                raise ValueError("截图尺寸异常")
             log(f"屏幕截图成功: {self.screenshot.width}x{self.screenshot.height}")
         except Exception as e:
             log_exception(e)
-            self.screenshot = Image.new("RGB", (100, 100), "black")
+            self.capture_ok = False
+            # 用虚拟桌面尺寸创建灰色占位图，避免黑屏
+            self.screenshot = Image.new("RGB", (max(vw, 100), max(vh, 100)), "#3A3A3A")
 
         # Canvas
-        self.canvas = tk.Canvas(self.win, highlightthickness=0, bg="black")
+        self.canvas = tk.Canvas(self.win, highlightthickness=0, bg="#3A3A3A")
         self.canvas.pack(fill=tk.BOTH, expand=True)
 
         # 显示截图
@@ -204,18 +209,27 @@ class OverlayWindow:
         self.canvas.bind("<B1-Motion>", self._on_drag)
         self.canvas.bind("<ButtonRelease-1>", self._on_release)
         self.canvas.bind("<Double-Button-1>", self._on_double_click)
-        self.win.bind("<Escape>", self._on_escape)
-        self.win.bind("<Return>", self._on_enter)
-        self.win.bind("<Control-c>", lambda e: self.copy())
-        self.win.bind("<Control-s>", lambda e: self.save())
+        self.canvas.bind("<ButtonPress-3>", self._on_escape)   # 右键取消
+        # 键盘事件同时绑到 win 和 canvas（无论焦点在哪都能响应）
+        for target in (self.win, self.canvas):
+            target.bind("<Escape>", self._on_escape)
+            target.bind("<Return>", self._on_enter)
+            target.bind("<Control-c>", lambda e: self.copy())
+            target.bind("<Control-s>", lambda e: self.save())
 
         # 提示文字
+        hint = ("拖拽鼠标选择截图区域  |  双击截取全屏  |  ESC/右键 取消"
+                if self.capture_ok else
+                "⚠ 屏幕截图失败，请重试  |  ESC 取消")
         self.hint_text = self.canvas.create_text(
-            vw // 2, 40, text="拖拽鼠标选择截图区域  |  双击截取全屏  |  ESC 取消",
-            fill="white", font=("Microsoft YaHei", 13))
+            vw // 2, 40, text=hint,
+            fill="#FFD800" if not self.capture_ok else "white",
+            font=("Microsoft YaHei", 13))
 
-        self.win.grab_set()
+        # 不锁定输入（grab_set 会导致任务管理器无法调出）
+        # 仅强制焦点，确保键盘事件被接收
         self.win.focus_force()
+        self.win.lift()
 
         self.toolbar = None
 
@@ -238,15 +252,22 @@ class OverlayWindow:
         # 选区高亮
         if self.selection:
             x, y, w, h = self.selection
+            # clamp 防止越界
+            sw, sh = self.screenshot.width, self.screenshot.height
+            x2, y2 = min(x + w, sw), min(y + h, sh)
+            x, y = max(0, x), max(0, y)
             # 选区内显示亮图
-            sel_img = self.screenshot.crop((x, y, x + w, y + h))
+            sel_img = self.screenshot.crop((x, y, x2, y2))
             if self.selected_image:
                 sel_img = self.selected_image
-            sel_photo = ImageTk.PhotoImage(sel_img)
-            self.canvas.create_image(x, y, anchor=tk.NW, image=sel_photo, tags="selection")
-            self._sel_photo = sel_photo
+            try:
+                sel_photo = ImageTk.PhotoImage(sel_img)
+                self.canvas.create_image(x, y, anchor=tk.NW, image=sel_photo, tags="selection")
+                self._sel_photo = sel_photo
+            except Exception as e:
+                log_exception(e)
             # 选区边框
-            self.canvas.create_rectangle(x, y, x + w, y + h,
+            self.canvas.create_rectangle(x, y, x2, y2,
                                         outline=COLOR_ACCENT, width=2, tags="selection")
 
     def _on_press(self, event):

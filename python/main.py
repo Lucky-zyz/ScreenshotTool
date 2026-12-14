@@ -23,6 +23,7 @@ from hotkey import HotkeyManager
 from clipboard import ClipboardHelper
 from save import FileSaveService
 from log import log, log_exception
+from PIL import Image
 
 # 全局异常处理：记录日志并提示
 def global_excepthook(exc_type, exc_value, exc_tb):
@@ -49,34 +50,44 @@ class ColorPickerWindow:
         self.win = tk.Toplevel(root)
         self.win.overrideredirect(True)
         self.win.attributes('-topmost', True)
-        self.win.configure(bg="black", cursor="cross")
+        self.win.configure(bg="#3A3A3A", cursor="cross")
 
         lx, ty, vw, vh = ScreenCapture.get_virtual_desktop_rect()
         self.win.geometry(f"{vw}x{vh}+{lx}+{ty}")
 
-        self.screenshot = ScreenCapture.capture_full()
+        try:
+            self.screenshot = ScreenCapture.capture_full()
+            if self.screenshot is None:
+                raise ValueError("截图失败")
+        except Exception as e:
+            log_exception(e)
+            self.screenshot = Image.new("RGB", (max(vw,100), max(vh,100)), "#3A3A3A")
         self.bg_photo = None
         self._refresh()
 
         self.canvas.bind("<Motion>", self._on_move)
         self.canvas.bind("<ButtonPress-1>", self._on_click)
-        self.win.bind("<Escape>", lambda e: self._close())
+        self.canvas.bind("<ButtonPress-3>", lambda e: self._close())
+        for target in (self.win, self.canvas):
+            target.bind("<Escape>", lambda e: self._close())
 
-        self.win.grab_set()
+        # 不锁定输入
         self.win.focus_force()
+        self.win.lift()
 
     def _refresh(self):
-        self.canvas = tk.Canvas(self.win, highlightthickness=0, bg="black")
+        self.canvas = tk.Canvas(self.win, highlightthickness=0, bg="#3A3A3A")
         self.canvas.pack(fill=tk.BOTH, expand=True)
-        self.bg_photo = tk.PhotoImage(width=1, height=1)  # placeholder
         from PIL import ImageTk
-        self.bg_photo = ImageTk.PhotoImage(self.screenshot)
-        self.canvas.create_image(0, 0, anchor=tk.NW, image=self.bg_photo)
-        # 轻微遮罩
-        self.canvas.create_rectangle(0, 0, self.screenshot.width, self.screenshot.height,
-                                     fill="black", stipple="gray25", outline="")
+        try:
+            self.bg_photo = ImageTk.PhotoImage(self.screenshot)
+            self.canvas.create_image(0, 0, anchor=tk.NW, image=self.bg_photo)
+            self.canvas.create_rectangle(0, 0, self.screenshot.width, self.screenshot.height,
+                                         fill="black", stipple="gray25", outline="")
+        except Exception as e:
+            log_exception(e)
         self.canvas.create_text(self.screenshot.width // 2, 40,
-                               text="移动鼠标拾取颜色 | 点击复制 | ESC 取消",
+                               text="移动鼠标拾取颜色 | 点击复制 | ESC/右键 取消",
                                fill="white", font=("Microsoft YaHei", 13))
 
     def _on_move(self, event):
